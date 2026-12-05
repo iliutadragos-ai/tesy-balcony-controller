@@ -204,6 +204,26 @@ class TesyCloudClient(private val credentials: TesyCredentials) {
     }
 
     companion object {
+        private val SENSITIVE_KEY = Regex("(?i)mac|token|ssid|wifi|pass|mail|user|key|serial|(^|_)ip($|_)|(^|_)id($|_)")
+
+        /** Primitive values of the reported state, without anything identifying (MAC, token, Wi-Fi, account). */
+        fun describeState(raw: JSONObject): String {
+            val state = raw.optJSONObject("state") ?: return "fără câmpul state"
+            val parts = mutableListOf<String>()
+            val keys = state.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = state.opt(key)
+                if (value == null || value is JSONObject || value is org.json.JSONArray) {
+                    parts += key
+                } else if (SENSITIVE_KEY.containsMatchIn(key)) {
+                    continue
+                } else {
+                    parts += "$key=" + value.toString().take(16)
+                }
+            }
+            return parts.joinToString(", ").take(500)
+        }
         /** Shape of the MAC used in the topic (no values), for the on-device log. */
         fun describeMac(mac: String): String {
             val m = mac.trim()

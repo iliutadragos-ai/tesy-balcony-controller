@@ -56,7 +56,7 @@ class TesyCycleWorker(context: Context, params: WorkerParameters) : CoroutineWor
             if (!AutomationDecision.shouldStart(current, settings.thresholdC, device.statusOn)) {
                 log(
                     when (device.statusOn) {
-                        true -> "Verificare: $temp, convectorul e deja pornit. Nu intervin."
+                        true -> "Verificare: $temp, convectorul e deja pornit (${TesyCloudClient.describeState(device.raw)}). Nu intervin."
                         null -> "Verificare: $temp, starea pornit/oprit e necunoscută. Nu pornesc."
                         else -> "Verificare: $temp, nu e sub pragul de ${Fmt.temp(settings.thresholdC)}. Nimic de făcut."
                     }

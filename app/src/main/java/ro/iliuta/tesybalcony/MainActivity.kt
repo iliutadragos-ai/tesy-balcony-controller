@@ -34,6 +34,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -90,12 +91,20 @@ class MainActivity : ComponentActivity() {
     private lateinit var durationInput: EditText
     private lateinit var intervalInput: EditText
     private lateinit var toggleButton: Button
+    private lateinit var automationEditButton: Button
+    private lateinit var automationParams: LinearLayout
 
     private lateinit var permissionsCard: LinearLayout
     private lateinit var permissionsChip: TextView
     private lateinit var rowExact: PermRow
     private lateinit var rowBattery: PermRow
     private lateinit var rowNotif: PermRow
+    private lateinit var permissionsBody: LinearLayout
+    private lateinit var permissionsToggle: Button
+
+    private lateinit var toolsCard: LinearLayout
+    private lateinit var toolsChip: TextView
+    private lateinit var toolsBody: LinearLayout
 
     private lateinit var logView: TextView
 
@@ -103,6 +112,10 @@ class MainActivity : ComponentActivity() {
     private var connectionOk: Boolean? = null
     private var editingAccount = false
     private var passwordVisible = false
+    private var automationExpanded = false
+    private var permissionsExpanded: Boolean? = null
+    private var permissionsMissing = 0
+    private var toolsExpanded = false
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshPermissions() }
@@ -167,6 +180,7 @@ class MainActivity : ComponentActivity() {
         buildAccountCard(root)
         buildAutomationCard(root)
         buildPermissionsCard(root)
+        buildToolsCard(root)
         buildLogCard(root)
 
         addText(root, "Dacă temperatura nu poate fi citită, aplicația nu pornește încălzirea. Dacă aparatul era deja pornit manual, aplicația nu îl preia și nu îl oprește. Confirmarea se face recitind starea din MyTESY.", 12f, MUTED, top = 18)
@@ -297,9 +311,35 @@ class MainActivity : ComponentActivity() {
     private fun buildAutomationCard(root: LinearLayout) {
         automationCard = card(root)
         automationChip = cardHeader(automationCard, "Automatizare")
-        addText(automationCard, "Ca la un termostat: pornește convectorul când temperatura scade sub prag și îl oprește când ajunge la prag + histerezis (verificat din 5 în 5 minute), cel târziu după durata maximă. Cu „Setează ținta pe aparat”, aplicația pune singură pe convector temperatura de oprire la fiecare pornire.", 13f, MUTED, top = 6)
-        thresholdInput = settingRow(automationCard, "Prag temperatură", "Pornește sub această valoare", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "°C")
-        hysteresisInput = settingRow(automationCard, "Histerezis", "Oprește la prag + această valoare", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "°C")
+        automationSummary = TextView(this).apply {
+            textSize = 13f
+            setTextColor(BRAND)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(0xFFF7F0F9.toInt(), 12)
+            setLineSpacing(0f, 1.15f)
+        }
+        automationCard.addView(automationSummary, matchWrap().apply { topMargin = dp(12) })
+        toggleButton = button(automationCard, "Activează automatizarea", BtnStyle.PRIMARY, top = 14) { toggleAutomation() }
+        button(automationCard, "Verifică acum", BtnStyle.SECONDARY, top = 8) {
+            if (saveAll(showMessage = false)) {
+                AutomationScheduler.checkNow(this)
+                showStatus("Verificare solicitată. Rezultatul apare în Istoric, mai jos. Android o poate amâna dacă telefonul e în economisire agresivă a bateriei.", TONE_INFO)
+                scheduleLogRefresh()
+            }
+        }
+        automationEditButton = button(automationCard, "Modifică setările", BtnStyle.TEXT, top = 2) {
+            automationExpanded = !automationExpanded
+            applyState()
+        }
+
+        automationParams = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        addText(automationParams, "Ca la un termostat: pornește convectorul când temperatura scade sub prag și îl oprește când ajunge la prag + histerezis (verificat din 5 în 5 minute), cel târziu după durata maximă. Cu „Setează ținta pe aparat”, aplicația pune singură pe convector temperatura de oprire la fiecare pornire.", 13f, MUTED, top = 4)
+        thresholdInput = settingRow(automationParams, "Prag temperatură", "Pornește sub această valoare", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "°C")
+        hysteresisInput = settingRow(automationParams, "Histerezis", "Oprește la prag + această valoare", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "°C")
         val targetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -324,52 +364,71 @@ class MainActivity : ComponentActivity() {
         targetRow.addView(targetSwitch, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
-        automationCard.addView(targetRow, matchWrap().apply { topMargin = dp(16) })
-        durationInput = settingRow(automationCard, "Durată maximă pornire", "Între 5 și 60 de minute", InputType.TYPE_CLASS_NUMBER, "min")
-        intervalInput = settingRow(automationCard, "Verificare la fiecare", "Între 1 și 12 ore", InputType.TYPE_CLASS_NUMBER, "ore")
-        automationSummary = TextView(this).apply {
-            textSize = 13f
-            setTextColor(BRAND)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = rounded(0xFFF7F0F9.toInt(), 12)
-            setLineSpacing(0f, 1.15f)
-        }
-        automationCard.addView(automationSummary, matchWrap().apply { topMargin = dp(18) })
-        toggleButton = button(automationCard, "Activează automatizarea", BtnStyle.PRIMARY, top = 14) { toggleAutomation() }
-        button(automationCard, "Verifică acum", BtnStyle.SECONDARY, top = 8) {
-            if (saveAll(showMessage = false)) {
-                AutomationScheduler.checkNow(this)
-                showStatus("Verificare solicitată. Rezultatul apare în Istoric, mai jos. Android o poate amâna dacă telefonul e în economisire agresivă a bateriei.", TONE_INFO)
-                scheduleLogRefresh()
+        automationParams.addView(targetRow, matchWrap().apply { topMargin = dp(16) })
+        durationInput = settingRow(automationParams, "Durată maximă pornire", "Între 5 și 60 de minute", InputType.TYPE_CLASS_NUMBER, "min")
+        intervalInput = settingRow(automationParams, "Verificare la fiecare", "Între 1 și 12 ore", InputType.TYPE_CLASS_NUMBER, "ore")
+        button(automationParams, "Salvează setările", BtnStyle.SECONDARY, top = 18) {
+            if (saveAll(showMessage = true)) {
+                automationExpanded = false
+                applyState()
             }
         }
-        button(automationCard, "Salvează setările", BtnStyle.TEXT, top = 2) { saveAll(showMessage = true) }
-        addText(automationCard, "Aplicația doar pornește și oprește convectorul. Încălzește până la temperatura setată pe aparat (Comfort/Eco), deci setează-o înainte la valoarea dorită.", 12f, MUTED, top = 6)
+        addText(automationParams, "Aplicația doar pornește și oprește convectorul. Încălzește până la temperatura setată pe aparat (Comfort/Eco).", 12f, MUTED, top = 8)
+        automationCard.addView(automationParams, matchWrap())
     }
 
     private fun buildPermissionsCard(root: LinearLayout) {
         permissionsCard = card(root)
         permissionsChip = cardHeader(permissionsCard, "Permisiuni")
         addText(permissionsCard, "Ca oprirea să se facă la timp, chiar cu ecranul stins.", 13f, MUTED, top = 6)
-        rowExact = permissionRow(permissionsCard, "Oprire la minut exact", "Fără ea, oprirea poate întârzia câteva minute.", "Permite") {
+        permissionsToggle = button(permissionsCard, "Detalii", BtnStyle.TEXT, top = 2) {
+            permissionsExpanded = !(permissionsExpanded ?: (permissionsMissing > 0))
+            refreshPermissions()
+        }
+        permissionsBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        rowExact = permissionRow(permissionsBody, "Oprire la minut exact", "Fără ea, oprirea poate întârzia câteva minute.", "Permite") {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 openSettings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
             } else {
                 showStatus("Pe această versiune de Android oprirea la minut exact e permisă implicit.", TONE_INFO)
             }
         }
-        rowBattery = permissionRow(permissionsCard, "Fără economisire baterie", "Fără ea, verificările pot întârzia ore.", "Permite") {
+        rowBattery = permissionRow(permissionsBody, "Fără economisire baterie", "Fără ea, verificările pot întârzia ore.", "Permite") {
             openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
         }
-        rowNotif = permissionRow(permissionsCard, "Notificări", "Te anunță când pornește și se oprește convectorul.", "Permite") {
+        rowNotif = permissionRow(permissionsBody, "Notificări", "Te anunță când pornește și se oprește convectorul.", "Permite") {
             try {
                 startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
             } catch (ignored: ActivityNotFoundException) {
                 openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
             }
         }
-        addText(permissionsCard, "Pe OnePlus verifică și: Setări → Aplicații → TESY Balcony Controller → Utilizare baterie → Nerestricționat.", 12f, MUTED, top = 10)
+        addText(permissionsBody, "Pe OnePlus verifică și: Setări → Aplicații → TESY Balcony Controller → Utilizare baterie → Nerestricționat.", 12f, MUTED, top = 10)
+        permissionsCard.addView(permissionsBody, matchWrap())
+    }
+
+    private fun buildToolsCard(root: LinearLayout) {
+        toolsCard = card(root)
+        toolsChip = cardHeader(toolsCard, "Unelte și diagnostic")
+        toolsChip.setOnClickListener {
+            toolsExpanded = !toolsExpanded
+            applyState()
+        }
+        toolsBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        addText(toolsBody, "Pentru teste. Comenzile manuale nu au oprire automată: dacă pornești convectorul de aici, oprește-l tot de aici.", 13f, MUTED, top = 8)
+        button(toolsBody, "Pornește convectorul", BtnStyle.PRIMARY, top = 14) { manualPower(true) }
+        button(toolsBody, "Oprește convectorul", BtnStyle.SECONDARY, top = 8) { manualPower(false) }
+        button(toolsBody, "Citește starea convectorului", BtnStyle.SECONDARY, top = 8) { readDeviceState() }
+        button(toolsBody, "Resetează starea ciclului", BtnStyle.SECONDARY, top = 8) { resetCycleState() }
+        button(toolsBody, "Șterge istoricul", BtnStyle.TEXT, top = 2) { clearHistory() }
+        addText(toolsBody, "„Resetează starea ciclului” uită un ciclu de încălzire memorat și anulează oprirea programată. Nu trimite nicio comandă convectorului.", 12f, MUTED, top = 6)
+        toolsCard.addView(toolsBody, matchWrap())
     }
 
     private fun buildLogCard(root: LinearLayout) {
@@ -645,6 +704,11 @@ class MainActivity : ComponentActivity() {
         accountForm.visibility = if (collapsed) View.GONE else View.VISIBLE
         automationCard.visibility = if (configured) View.VISIBLE else View.GONE
         permissionsCard.visibility = if (configured) View.VISIBLE else View.GONE
+        toolsCard.visibility = if (configured) View.VISIBLE else View.GONE
+        automationParams.visibility = if (automationExpanded) View.VISIBLE else View.GONE
+        automationEditButton.text = if (automationExpanded) "Restrânge setările" else "Modifică setările"
+        toolsBody.visibility = if (toolsExpanded) View.VISIBLE else View.GONE
+        setChip(toolsChip, if (toolsExpanded) "Închide" else "Deschide", BRAND, NEUTRAL_BG)
 
         when {
             !configured -> setChip(accountChip, null, 0, 0)
@@ -718,6 +782,10 @@ class MainActivity : ComponentActivity() {
         bindPermission(rowBattery, battery)
         bindPermission(rowNotif, notifications)
         val missing = listOf(exact, battery, notifications).count { !it }
+        permissionsMissing = missing
+        val expanded = permissionsExpanded ?: (missing > 0)
+        permissionsBody.visibility = if (expanded) View.VISIBLE else View.GONE
+        permissionsToggle.text = if (expanded) "Ascunde detaliile" else "Detalii"
         if (missing == 0) setChip(permissionsChip, "✓ Totul în regulă", OK_FG, OK_BG)
         else setChip(permissionsChip, "$missing de rezolvat", WARN_FG, WARN_BG)
     }
@@ -811,11 +879,19 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleAutomation() {
         if (settings.automationEnabled) {
+            val cycleActive = !settings.cycleMac.isNullOrBlank()
             AutomationScheduler.stop(this)
             settings.automationEnabled = false
             EventLog.add(this, "Automatizare oprită de utilizator.")
+            if (cycleActive) {
+                EventLog.add(this, "Ciclu în curs: opresc și convectorul pornit de aplicație.")
+                AutomationScheduler.runEarlyStopNow(this)
+                scheduleLogRefresh()
+                showStatus("Automatizarea e oprită. Opresc și convectorul pornit de aplicație; confirmarea apare în Istoric.", TONE_INFO)
+            } else {
+                showStatus("Verificările viitoare au fost oprite.", TONE_INFO)
+            }
             refreshLog()
-            showStatus("Verificările viitoare au fost oprite. Un ciclu de încălzire deja început își va executa oprirea de siguranță.", TONE_INFO)
         } else {
             if (!saveAll(showMessage = false)) return
             if (settings.selectedMac.isNullOrBlank()) {
@@ -828,9 +904,102 @@ class MainActivity : ComponentActivity() {
             EventLog.add(this, "Automatizare activată: pornește sub ${settings.thresholdC}°C, oprește la ${settings.stopTargetC}°C, maxim ${settings.durationMinutes} min, la fiecare ${settings.intervalHours} ore.")
             refreshLog()
             scheduleLogRefresh()
+            automationExpanded = false
             showStatus("Automatizare activă. Prima verificare a fost solicitată acum; următoarele vor fi la fiecare ${settings.intervalHours} ore.", TONE_OK)
         }
         applyState()
+    }
+
+    private fun findSelected(devices: List<TesyDevice>): TesyDevice? {
+        val wanted = settings.selectedMac?.let { TesyCloudClient.normaliseMac(it) }
+        return devices.firstOrNull { TesyCloudClient.normaliseMac(it.mac) == wanted }
+    }
+
+    /** Manual test command, independent of the automation and without an automatic OFF. */
+    private fun manualPower(on: Boolean) {
+        val credentials = secure.load()
+        if (credentials == null || settings.selectedMac.isNullOrBlank()) {
+            showStatus("Mai întâi conectează-te și alege convectorul.", TONE_WARN)
+            return
+        }
+        val label = if (on) "pornire" else "oprire"
+        showStatus("Trimit comanda de $label…", TONE_INFO)
+        lifecycleScope.launch {
+            try {
+                val client = TesyCloudClient(credentials)
+                val device = findSelected(client.getDevices())
+                    ?: throw TesyCloudException("Convectorul nu apare în contul MyTESY.")
+                client.setPower(device, on)
+                EventLog.add(this@MainActivity, "Test manual: $label trimisă.")
+                var confirmed = false
+                for (i in 1..8) {
+                    delay(3_000L)
+                    val now = runCatching { client.getDevices() }.getOrNull()?.let { findSelected(it) }
+                    now?.currentTempC?.let {
+                        settings.lastTempC = it
+                        settings.lastTempAt = System.currentTimeMillis()
+                    }
+                    if (now?.statusOn == on) { confirmed = true; break }
+                }
+                if (!on && !settings.cycleMac.isNullOrBlank()) {
+                    AutomationScheduler.finishCycle(this@MainActivity)
+                    EventLog.add(this@MainActivity, "Oprire manuală: ciclul memorat a fost închis.")
+                }
+                EventLog.add(this@MainActivity, "Test manual: $label " + if (confirmed) "confirmată de MyTESY." else "neconfirmată în 24 s.")
+                refreshLog()
+                updateHero()
+                if (confirmed) {
+                    showStatus(
+                        if (on) "Convectorul a pornit (confirmat de MyTESY). Pornirea manuală NU are oprire automată: oprește-l tot de aici."
+                        else "Convectorul s-a oprit (confirmat de MyTESY).",
+                        TONE_OK
+                    )
+                } else {
+                    showStatus("Comanda de $label a fost trimisă, dar MyTESY nu a confirmat starea în 24 de secunde. Verifică aparatul sau priza.", TONE_WARN)
+                }
+            } catch (e: Exception) {
+                showStatus(e.message ?: "Comanda nu a reușit.", TONE_ERROR)
+            }
+        }
+    }
+
+    private fun readDeviceState() {
+        val credentials = secure.load()
+        if (credentials == null || settings.selectedMac.isNullOrBlank()) {
+            showStatus("Mai întâi conectează-te și alege convectorul.", TONE_WARN)
+            return
+        }
+        showStatus("Citesc starea din MyTESY…", TONE_INFO)
+        lifecycleScope.launch {
+            try {
+                val device = findSelected(TesyCloudClient(credentials).getDevices())
+                    ?: throw TesyCloudException("Convectorul nu apare în contul MyTESY.")
+                device.currentTempC?.let {
+                    settings.lastTempC = it
+                    settings.lastTempAt = System.currentTimeMillis()
+                }
+                val text = TesyCloudClient.describeState(device.raw)
+                EventLog.add(this@MainActivity, "Stare citită: $text")
+                refreshLog()
+                updateHero()
+                showStatus("Starea raportată de MyTESY (fără date personale):\n$text", TONE_INFO)
+            } catch (e: Exception) {
+                showStatus(e.message ?: "Nu am putut citi starea.", TONE_ERROR)
+            }
+        }
+    }
+
+    private fun resetCycleState() {
+        AutomationScheduler.resetCycleState(this)
+        EventLog.add(this, "Starea ciclului a fost resetată manual.")
+        refreshLog()
+        showStatus("Starea ciclului a fost ștearsă și oprirea programată anulată. Nu am trimis nicio comandă convectorului.", TONE_OK)
+    }
+
+    private fun clearHistory() {
+        EventLog.clear(this)
+        refreshLog()
+        showStatus("Istoricul a fost șters.", TONE_OK)
     }
 
     private fun saveAll(showMessage: Boolean): Boolean {

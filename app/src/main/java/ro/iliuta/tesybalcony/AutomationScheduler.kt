@@ -120,6 +120,15 @@ object AutomationScheduler {
     }
 
     /** Clears the cycle marker and the pending alarm once OFF is confirmed. */
+    /** Forgets a remembered cycle and cancels its pending OFF work. Sends no command. */
+    fun resetCycleState(context: Context) {
+        finishCycle(context)
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(FINISH_NAME)
+        wm.cancelUniqueWork(FINISH_ALARM_NAME)
+        wm.cancelUniqueWork(EARLY_STOP_NAME)
+    }
+
     fun finishCycle(context: Context) {
         AutomationSettings(context).clearCycle()
         OffAlarm.cancel(context)
