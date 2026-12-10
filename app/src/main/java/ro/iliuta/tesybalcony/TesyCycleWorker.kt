@@ -43,13 +43,15 @@ class TesyCycleWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 log("Convectorul selectat nu apare în contul MyTESY. Reîncerc.")
                 return Result.retry()
             }
-            val current = device.currentTempC ?: run {
+            val rawCurrent = device.currentTempC ?: run {
                 log("Temperatura nu poate fi citită. Nu pornesc. Reîncerc.")
                 return Result.retry()
             }
-            settings.lastTempC = current
+            settings.lastTempC = rawCurrent
             settings.lastTempAt = System.currentTimeMillis()
-            val temp = Fmt.temp(current)
+            val current = settings.corrected(rawCurrent)
+            val temp = Fmt.temp(current) +
+                if (settings.tempOffsetC != 0.0) " (aparat ${Fmt.temp(rawCurrent)}, corecție ${Fmt.temp(settings.tempOffsetC)})" else ""
 
             // Only a positively reported OFF state is eligible. Unknown status
             // is not treated as OFF, and a manually powered heater is untouched.
@@ -69,7 +71,7 @@ class TesyCycleWorker(context: Context, params: WorkerParameters) : CoroutineWor
             settings.markCycle(device.mac, startedAt, duration)
             log("Verificare: $temp, sub prag. Trimit pornire pentru $duration min (oprire anticipată la ${Fmt.temp(settings.stopTargetC)}).")
             val deviceTarget = device.raw.optJSONObject("state")?.optString("temp")?.toDoubleOrNull()
-            val desiredTarget = kotlin.math.ceil(settings.stopTargetC).toInt().coerceIn(5, 35)
+            val desiredTarget = kotlin.math.ceil(settings.deviceStopTargetC).toInt().coerceIn(5, 35)
             if (settings.setDeviceTarget) {
                 if (deviceTarget == null || deviceTarget.roundToInt() != desiredTarget) {
                     try {
@@ -80,8 +82,8 @@ class TesyCycleWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         log("Nu am putut seta ținta pe aparat (${e.message ?: "eroare"}). Continui cu ținta existentă.")
                     }
                 }
-            } else if (deviceTarget != null && deviceTarget < settings.stopTargetC) {
-                log("Atenție: aparatul e setat la ${Fmt.temp(deviceTarget)} și va încălzi doar până acolo. Pentru ${Fmt.temp(settings.stopTargetC)} setează-l pe aparat la cel puțin această valoare.")
+            } else if (deviceTarget != null && deviceTarget < settings.deviceStopTargetC) {
+                log("Atenție: aparatul e setat la ${Fmt.temp(deviceTarget)} și va încălzi doar până acolo. Setează-l pe aparat la cel puțin ${Fmt.temp(settings.deviceStopTargetC)}.")
             }
             log("MAC în comandă: ${TesyCloudClient.describeMac(device.mac)}.")
             client.setPower(device, true)

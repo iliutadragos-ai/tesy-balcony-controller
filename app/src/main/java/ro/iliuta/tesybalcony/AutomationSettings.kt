@@ -17,6 +17,16 @@ class AutomationSettings(context: Context) {
 
     val stopTargetC: Double get() = thresholdC + hysteresisC
 
+    /** Added to the heater's own reading (its sensor sits low, near the floor and reads colder). */
+    var tempOffsetC: Double
+        get() = prefs.getString("temp_offset_c", null)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in -10.0..10.0 } ?: 0.0
+        set(value) { prefs.edit().putString("temp_offset_c", value.toString()).apply() }
+
+    fun corrected(rawC: Double): Double = rawC + tempOffsetC
+
+    /** The stop level on the heater's own scale (its thermostat compares against its own sensor). */
+    val deviceStopTargetC: Double get() = stopTargetC - tempOffsetC
+
     var thresholdC: Double
         get() = prefs.getString("threshold", "10")?.toDoubleOrNull() ?: 10.0
         set(value) { prefs.edit().putString("threshold", value.toString()).apply() }

@@ -37,14 +37,15 @@ class TesyEarlyCheckWorker(context: Context, params: WorkerParameters) : Corouti
             val device = TesyCloudClient(credentials).getDevices().firstOrNull {
                 TesyCloudClient.normaliseMac(it.mac) == TesyCloudClient.normaliseMac(mac)
             }
-            val current = device?.currentTempC
+            val rawCurrent = device?.currentTempC
+            val current = rawCurrent?.let { settings.corrected(it) }
             val target = device?.raw?.optJSONObject("state")?.optString("temp")?.toDoubleOrNull()
                 ?.takeIf { it.isFinite() && it in 0.0..60.0 }
             val minutes = (now - startedAt) / 60_000L
             val stopTarget = settings.stopTargetC
             if (device != null && current != null) {
                 val reachedStop = current >= stopTarget
-                val reachedDevice = target != null && current >= target
+                val reachedDevice = target != null && rawCurrent != null && rawCurrent >= target
                 if (device.statusOn != false && (reachedStop || reachedDevice)) {
                     val why = if (reachedStop) "a atins ${Fmt.temp(stopTarget)} (prag + histerezis)"
                         else "a atins ${Fmt.temp(target!!)} setat pe aparat"

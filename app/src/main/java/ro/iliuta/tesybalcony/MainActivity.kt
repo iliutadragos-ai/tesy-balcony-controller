@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var automationChip: TextView
     private lateinit var thresholdInput: EditText
     private lateinit var hysteresisInput: EditText
+    private lateinit var offsetInput: EditText
     private lateinit var targetSwitch: android.widget.Switch
     private lateinit var automationSummary: TextView
     private lateinit var durationInput: EditText
@@ -340,6 +341,7 @@ class MainActivity : ComponentActivity() {
         addText(automationParams, "Ca la un termostat: pornește convectorul când temperatura scade sub prag și îl oprește când ajunge la prag + histerezis (verificat din 5 în 5 minute), cel târziu după durata maximă. Cu „Setează ținta pe aparat”, aplicația pune singură pe convector temperatura de oprire la fiecare pornire.", 13f, MUTED, top = 4)
         thresholdInput = settingRow(automationParams, "Prag temperatură", "Pornește sub această valoare", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "°C")
         hysteresisInput = settingRow(automationParams, "Histerezis", "Oprește la prag + această valoare", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "°C")
+        offsetInput = settingRow(automationParams, "Corecție senzor aparat", "Se adună la temperatura citită de convector", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED, "°C")
         val targetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -731,17 +733,19 @@ class MainActivity : ComponentActivity() {
 
     private fun updateAutomationSummary() {
         if (!::automationSummary.isInitialized) return
-        automationSummary.text = "Pornește sub ${Fmt.temp(settings.thresholdC)} · oprește la ${Fmt.temp(settings.stopTargetC)} (cel mult ${settings.durationMinutes} min)"
+        automationSummary.text = "Pornește sub ${Fmt.temp(settings.thresholdC)} · oprește la ${Fmt.temp(settings.stopTargetC)} (cel mult ${settings.durationMinutes} min)" +
+            if (settings.tempOffsetC != 0.0) "\nCorecție senzor aparat: ${Fmt.temp(settings.tempOffsetC)}" else ""
     }
 
     private fun updateHero() {
         val configured = isConfigured()
-        val temp = settings.lastTempC
+        val temp = settings.lastTempC?.let { settings.corrected(it) }
         heroName.text = if (configured) (settings.deviceName ?: "Convector TESY") else "Convector TESY"
         heroTemp.text = temp?.let { Fmt.temp(it) } ?: "–"
         heroLine.text = when {
             !configured -> "Conectează contul MyTESY ca să începi."
-            settings.lastTempAt > 0L -> "Temperatura citită la ${Fmt.clock(settings.lastTempAt)}"
+            settings.lastTempAt > 0L -> "Temperatura citită la ${Fmt.clock(settings.lastTempAt)}" +
+                if (settings.tempOffsetC != 0.0) " · cu corecție ${Fmt.temp(settings.tempOffsetC)}" else ""
             else -> "Se citește temperatura…"
         }
         heroChip.text = when {
@@ -814,6 +818,7 @@ class MainActivity : ComponentActivity() {
         }
         thresholdInput.setText(settings.thresholdC.toString())
         hysteresisInput.setText(settings.hysteresisC.toString())
+        offsetInput.setText(settings.tempOffsetC.toString())
         durationInput.setText(settings.durationMinutes.toString())
         intervalInput.setText(settings.intervalHours.toString())
     }
@@ -841,7 +846,7 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 val labels = devices.map {
-                    "${it.name} — ${it.modelType.ifBlank { it.model }} — ${it.currentTempC?.let { t -> Fmt.temp(t) } ?: "temperatură indisponibilă"}"
+                    "${it.name} — ${it.modelType.ifBlank { it.model }} — ${it.currentTempC?.let { t -> Fmt.temp(settings.corrected(t)) } ?: "temperatură indisponibilă"}"
                 }
                 deviceSpinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
                 val wanted = settings.selectedMac?.let { TesyCloudClient.normaliseMac(it) }
@@ -982,7 +987,8 @@ class MainActivity : ComponentActivity() {
                 EventLog.add(this@MainActivity, "Stare citită: $text")
                 refreshLog()
                 updateHero()
-                showStatus("Starea raportată de MyTESY (fără date personale):\n$text", TONE_INFO)
+                val corrected = device.currentTempC?.let { "\nTemperatură aparat ${Fmt.temp(it)}, cu corecție ${Fmt.temp(settings.corrected(it))}" }.orEmpty()
+                showStatus("Starea raportată de MyTESY (fără date personale):\n$text$corrected", TONE_INFO)
             } catch (e: Exception) {
                 showStatus(e.message ?: "Nu am putut citi starea.", TONE_ERROR)
             }
@@ -1014,16 +1020,18 @@ class MainActivity : ComponentActivity() {
         }
         val threshold = thresholdInput.text.toString().replace(',', '.').toDoubleOrNull()
         val hysteresis = hysteresisInput.text.toString().replace(',', '.').toDoubleOrNull()
+        val offset = offsetInput.text.toString().replace(',', '.').toDoubleOrNull()
         val duration = durationInput.text.toString().toIntOrNull()
         val interval = intervalInput.text.toString().toIntOrNull()
-        if (threshold == null || !threshold.isFinite() || threshold !in 0.0..30.0 || hysteresis == null || !hysteresis.isFinite() || hysteresis !in 0.0..10.0 || duration == null || duration !in 5..60 || interval == null || interval !in 1..12) {
-            showStatus("Setări invalide. Prag: 0–30°C; histerezis: 0–10°C; durată: 5–60 minute; interval: 1–12 ore.", TONE_WARN)
+        if (threshold == null || !threshold.isFinite() || threshold !in 0.0..30.0 || hysteresis == null || !hysteresis.isFinite() || hysteresis !in 0.0..10.0 || offset == null || !offset.isFinite() || offset !in -10.0..10.0 || duration == null || duration !in 5..60 || interval == null || interval !in 1..12) {
+            showStatus("Setări invalide. Prag: 0–30°C; histerezis: 0–10°C; corecție: -10…+10°C; durată: 5–60 minute; interval: 1–12 ore.", TONE_WARN)
             return false
         }
         val previousInterval = settings.intervalHours
         secure.save(TesyCredentials(email, password, userId))
         settings.thresholdC = threshold
         settings.hysteresisC = hysteresis
+        settings.tempOffsetC = offset
         settings.durationMinutes = duration
         settings.intervalHours = interval
         if (discovered.isNotEmpty()) {
